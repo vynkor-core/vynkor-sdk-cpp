@@ -88,12 +88,20 @@ include(CTest)
 if(BUILD_TESTING)
     find_package(GTest REQUIRED)
 
-    add_executable(vynkor_sdk_tests tests/test_mac.cpp tests/test_env.cpp tests/test_plugin.cpp tests/test_plugin_ping.cpp tests/test_framing.cpp tests/test_framing_timeout.cpp tests/test_client.cpp tests/test_fragmentation.cpp tests/test_publish_event.cpp tests/test_send_action.cpp tests/test_session_close.cpp tests/test_ws.cpp tests/test_concurrent_loop.cpp tests/test_confirmation_gate.cpp)
+    add_executable(vynkor_sdk_tests tests/test_mac.cpp tests/test_env.cpp tests/test_plugin.cpp tests/test_plugin_ping.cpp tests/test_framing.cpp tests/test_framing_timeout.cpp tests/test_client.cpp tests/test_fragmentation.cpp tests/test_publish_event.cpp tests/test_send_action.cpp tests/test_session_close.cpp tests/test_ws.cpp tests/test_concurrent_loop.cpp tests/test_confirmation_gate.cpp tests/test_golden_frames.cpp)
     target_link_libraries(vynkor_sdk_tests
         PRIVATE
         vynkor_sdk_cpp
         GTest::GTest
     )
+    # Golden frames vendored from vynkor-wire (testdata/golden_frames.json).
+    target_compile_definitions(vynkor_sdk_tests PRIVATE
+        VYNKOR_GOLDEN_PATH="${CMAKE_CURRENT_SOURCE_DIR}/tests/golden/golden_frames.json")
+    # json_util returns absl::Status on abseil-backed protobuf (v22+); the
+    # older system protobuf has its own util::Status and no such target
+    if(TARGET absl::status)
+        target_link_libraries(vynkor_sdk_tests PRIVATE absl::status)
+    endif()
     add_test(NAME vynkor_sdk_tests COMMAND vynkor_sdk_tests)
 endif()
 
