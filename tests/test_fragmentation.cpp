@@ -35,7 +35,7 @@ TEST(Fragmentation, RoundtripViaClientRecv) {
     env.mutable_event()->set_event_id("evt-frag");
     env.mutable_event()->set_event_type("test.event");
     std::string inner;
-    env.SerializeToString(&inner);
+    EXPECT_TRUE(env.SerializeToString(&inner));
     std::vector<uint8_t> payload(inner.begin(), inner.end());
 
     std::thread sender_thread([&] { sender.send_fragmented("peer", payload, 7); });

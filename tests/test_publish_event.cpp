@@ -26,13 +26,13 @@ std::pair<int, int> make_socketpair() {
 Envelope recv_kernel_side(int fd) {
     auto frame = read_frame_full(fd);
     Envelope env;
-    env.ParseFromArray(frame.payload.data(), static_cast<int>(frame.payload.size()));
+    EXPECT_TRUE(env.ParseFromArray(frame.payload.data(), static_cast<int>(frame.payload.size())));
     return env;
 }
 
 void send_kernel_side(int fd, const Envelope& env) {
     std::string bytes;
-    env.SerializeToString(&bytes);
+    EXPECT_TRUE(env.SerializeToString(&bytes));
     auto frame = pack_frame("plugin", bytes);
     ::write(fd, frame.data(), frame.size());
 }

@@ -22,7 +22,7 @@ std::pair<int, int> make_socketpair() {
 
 void send_kernel_side(int fd, const Envelope& env) {
     std::string bytes;
-    env.SerializeToString(&bytes);
+    EXPECT_TRUE(env.SerializeToString(&bytes));
     auto frame = pack_frame("plugin", bytes);
     ::write(fd, frame.data(), frame.size());
 }

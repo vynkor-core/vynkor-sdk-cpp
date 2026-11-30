@@ -1,9 +1,13 @@
 #include "vynkor/mac.hpp"
 
+#include <openssl/core_names.h>
+#include <openssl/crypto.h>
+#include <openssl/evp.h>
 #include <openssl/hmac.h>
-#include <openssl/sha.h>
+#include <openssl/params.h>
 
 #include <cstring>
+#include <memory>
 
 #include "vynkor/error.hpp"
 
@@ -71,28 +75,41 @@ std::array<uint8_t, 32> derive_session_key(
 // Frame MAC
 // ---------------------------------------------------------------------------
 
+// Streaming HMAC over header || payload without copying the payload. Uses
+// the OpenSSL 3 EVP_MAC API; the HMAC_CTX functions are deprecated since 3.0.
+static EVP_MAC* hmac_algorithm() {
+    // fetched once and kept for the process lifetime (thread-safe static init)
+    static EVP_MAC* mac = EVP_MAC_fetch(nullptr, OSSL_MAC_NAME_HMAC, nullptr);
+    return mac;
+}
+
 std::array<uint8_t, 32> compute_tag(
     const std::array<uint8_t, 32>& key,
     const uint8_t* header, size_t header_len,
     const uint8_t* payload, size_t payload_len)
 {
-    HMAC_CTX* ctx = HMAC_CTX_new();
+    EVP_MAC* mac = hmac_algorithm();
+    if (!mac)
+        throw VynkorInternal("mac: EVP_MAC_fetch(HMAC) failed");
+    std::unique_ptr<EVP_MAC_CTX, decltype(&EVP_MAC_CTX_free)> ctx(EVP_MAC_CTX_new(mac),
+                                                                  &EVP_MAC_CTX_free);
     if (!ctx)
-        throw VynkorInternal("mac: HMAC_CTX_new failed");
+        throw VynkorInternal("mac: EVP_MAC_CTX_new failed");
+
+    char digest[] = "SHA256";
+    const OSSL_PARAM params[] = {
+        OSSL_PARAM_construct_utf8_string(OSSL_MAC_PARAM_DIGEST, digest, 0),
+        OSSL_PARAM_construct_end(),
+    };
 
     std::array<uint8_t, 32> out{};
-    unsigned int out_len = 32;
-
-    if (!HMAC_Init_ex(ctx, key.data(), 32, EVP_sha256(), nullptr) ||
-        !HMAC_Update(ctx, header, header_len) ||
-        !HMAC_Update(ctx, payload, payload_len) ||
-        !HMAC_Final(ctx, out.data(), &out_len))
-    {
-        HMAC_CTX_free(ctx);
+    size_t out_len = 0;
+    if (!EVP_MAC_init(ctx.get(), key.data(), key.size(), params) ||
+        !EVP_MAC_update(ctx.get(), header, header_len) ||
+        !EVP_MAC_update(ctx.get(), payload, payload_len) ||
+        !EVP_MAC_final(ctx.get(), out.data(), &out_len, out.size()) ||
+        out_len != out.size())
         throw VynkorInternal("mac: HMAC computation failed");
-    }
-
-    HMAC_CTX_free(ctx);
     return out;
 }
 

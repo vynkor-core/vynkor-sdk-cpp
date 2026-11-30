@@ -198,7 +198,8 @@ PluginRegisterAck VynkorClient::register_full(const std::string& plugin_id,
 
 void VynkorClient::send(const std::string& target, const Envelope& env) {
     std::string bytes;
-    env.SerializeToString(&bytes);
+    if (!env.SerializeToString(&bytes))
+        throw VynkorInternal("failed to serialize Envelope");
     send_raw(target, std::vector<uint8_t>(bytes.begin(), bytes.end()));
 }
 

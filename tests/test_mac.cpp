@@ -184,7 +184,7 @@ TEST(VynkorClientMac, DeriveSessionKeyAfterMockAck) {
     ack->set_accepted(true);
     ack->set_session_nonce(std::string(nonce.begin(), nonce.end()));
     std::string serialized;
-    ack_env.SerializeToString(&serialized);
+    EXPECT_TRUE(ack_env.SerializeToString(&serialized));
 
     auto frame = vynkor::pack_frame("plugin-test", serialized);
 
