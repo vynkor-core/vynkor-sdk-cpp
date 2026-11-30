@@ -96,7 +96,8 @@ if(BUILD_TESTING)
     )
     # Golden frames vendored from vynkor-wire (testdata/golden_frames.json).
     target_compile_definitions(vynkor_sdk_tests PRIVATE
-        VYNKOR_GOLDEN_PATH="${CMAKE_CURRENT_SOURCE_DIR}/tests/golden/golden_frames.json")
+        VYNKOR_GOLDEN_PATH="${CMAKE_CURRENT_SOURCE_DIR}/tests/golden/golden_frames.json"
+        VYNKOR_PROTO_PATH="${PROTO_FILE}")
     # json_util returns absl::Status on abseil-backed protobuf (v22+); the
     # older system protobuf has its own util::Status and no such target
     if(TARGET absl::status)

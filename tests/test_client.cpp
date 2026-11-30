@@ -4,6 +4,8 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include <fstream>
+
 #include "vynkor/client.hpp"
 #include "vynkor/framing.hpp"
 #include "vynkor/mac.hpp"
@@ -88,4 +90,31 @@ TEST(VynkorClientDevice, LocalRegistrationLeavesDeviceIdEmpty) {
     client.register_full("local-plugin", "1.0.0", PluginManifest{}, "");
     EXPECT_TRUE(read_register(fds[1]).device_id().empty());
     ::close(fds[1]);
+}
+
+// ── CD-06: declared protocol version ─────────────────────────────────
+
+TEST(VynkorClientProtocol, RegistrationSendsProtocolVersion) {
+    int fds[2];
+    ASSERT_EQ(socketpair(AF_UNIX, SOCK_STREAM, 0, fds), 0);
+    VynkorClient client(fds[0]);
+    queue_ack(fds[1], "weather", {});
+
+    client.register_full("weather", "1.0.0", PluginManifest{}, "");
+    EXPECT_EQ(read_register(fds[1]).protocol_version(), PROTOCOL_VERSION);
+    ::close(fds[1]);
+}
+
+TEST(VynkorClientProtocol, ConstantMatchesProtoHeader) {
+    std::ifstream in(VYNKOR_PROTO_PATH);
+    ASSERT_TRUE(in) << "cannot open " VYNKOR_PROTO_PATH;
+    std::string line;
+    std::string header;
+    while (std::getline(in, line)) {
+        if (line.rfind("// v ", 0) == 0) {
+            header = line.substr(5, line.find_first_of(" \t", 5) - 5);
+            break;
+        }
+    }
+    EXPECT_EQ(header, PROTOCOL_VERSION);
 }

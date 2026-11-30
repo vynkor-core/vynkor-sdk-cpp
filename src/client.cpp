@@ -172,6 +172,7 @@ PluginRegisterAck VynkorClient::register_full(const std::string& plugin_id,
     reg->set_version(version);
     reg->set_jwt_token(jwt_token);
     reg->set_device_id(device_id_);
+    reg->set_protocol_version(PROTOCOL_VERSION);
     *reg->mutable_manifest() = manifest;
 
     // Registration frame is always CRC-only; session_key not yet derived.
