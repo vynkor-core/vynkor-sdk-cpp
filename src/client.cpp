@@ -216,9 +216,8 @@ void VynkorClient::send_raw_with_flags(const std::string& target,
     const uint16_t flags = static_cast<uint16_t>(base_flags | extra_flags);
 
     if (ws_ != nullptr) {
-        // R5-03: the gateway rejects FLAG_COMPRESSED inbound and does not
-        // normalize before MAC verification — never auto-compress; a frame
-        // is one WS binary message.
+        // One frame per WS binary message: never auto-compress and never
+        // fragment (the gateway rejects FLAG_FRAGMENTED, R5-03).
         if (payload.size() > MAX_PAYLOAD_SIZE)
             throw VynkorPayloadTooLarge(payload.size());
         write_all_ws(pack_frame_ws(target, flags, payload, key_ptr));

@@ -95,8 +95,8 @@ std::vector<uint8_t> pack_frame_raw(const std::string& target,
                                     const std::array<uint8_t, 32>* session_key);
 
 // Build a wire frame WITHOUT outbound compression — the WebSocket transport's
-// writer (R5-03: the gateway rejects FLAG_COMPRESSED, so a frame is one WS
-// binary message of header + payload + optional MAC tag). `flags` must
+// writer: a frame is one WS binary message of header + payload + optional MAC
+// tag, uncompressed like the kernel's own WS output. `flags` must
 // already include FLAG_MAC_PRESENT when session_key is set.
 std::vector<uint8_t> pack_frame_ws(const std::string& target,
                                    uint16_t flags,
