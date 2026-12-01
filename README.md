@@ -19,7 +19,7 @@ is a breaking change from `0.1.0`).
 
 `proto/vynkor_protocol.proto` is vendored from
 [`vynkor-wire`](https://crates.io/crates/vynkor-wire)'s `proto/` (wire
-protocol **v1.7** as of the latest sync), together with its golden frames
+protocol **v1.8** as of the latest sync), together with its golden frames
 (`tests/golden/golden_frames.json`); both are copied by vynkor-wire's
 `scripts/sync-proto.sh`. Re-sync when the protocol changes upstream:
 `vynkor::PROTOCOL_VERSION` must match the proto's `// v X.Y` header, and a

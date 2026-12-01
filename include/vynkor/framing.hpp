@@ -16,7 +16,7 @@ namespace vynkor {
 // PROTOCOL_VERSION and the `// v X.Y` header of proto/vynkor_protocol.proto
 // (tests/test_client.cpp pins them together). Sent in
 // PluginRegister.protocol_version so the kernel can reject a major mismatch.
-static constexpr const char* PROTOCOL_VERSION = "1.7";
+static constexpr const char* PROTOCOL_VERSION = "1.8";
 
 static constexpr uint16_t FRAME_MAGIC       = 0x5652;
 static constexpr size_t   FRAME_HEADER_SIZE = 44;
