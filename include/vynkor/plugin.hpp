@@ -123,7 +123,11 @@ public:
             try {
                 env = client.recv();
             } catch (...) {
-                break; // disconnect / EOF
+                // Disconnect / EOF is an error, not a clean stop: a plugin whose
+                // main returns exits 0, and the supervisor never restarts a
+                // plugin that stopped on purpose.
+                handler_err = std::current_exception();
+                break;
             }
 
             if (env.has_plugin_shutdown())

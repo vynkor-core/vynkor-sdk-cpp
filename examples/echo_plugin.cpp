@@ -6,6 +6,7 @@
 // Run (with a kernel listening on the default socket):
 //     VYN_JWT_TOKEN=<token> ./echo_plugin
 
+#include <cstdio>
 #include <iostream>
 #include <map>
 #include <string>
@@ -174,6 +175,13 @@ private:
 
 int main() {
     EchoPlugin plugin;
-    plugin.run();
+    try {
+        plugin.run();
+    } catch (const std::exception& e) {
+        // Non-zero exit: the kernel supervisor restarts the plugin. A lost
+        // connection lands here; a requested shutdown returns normally.
+        std::fprintf(stderr, "[echo] %s\n", e.what());
+        return 1;
+    }
     return 0;
 }

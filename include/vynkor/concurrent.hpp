@@ -99,13 +99,15 @@ public:
 // message loop until shutdown. Wraps run_concurrent_loop with registration;
 // jwt_token is presented at registration (empty string on unsecured kernels).
 // A rejected registration throws VynkorPermissionDenied. An exception out of
-// on_init runs on_shutdown and propagates.
+// on_init runs on_shutdown and propagates. A dropped connection runs
+// on_shutdown and rethrows (see run_concurrent_loop).
 void serve_concurrent(VynkorClient& client,
                       const std::string& jwt_token,
                       ConcurrentHandler& handler);
 
-// Drive the concurrent message loop to completion (disconnect/EOF or an
-// explicit PluginShutdown). `client` is owned exclusively by this call — the
+// Drive the concurrent message loop to completion. Returns on an explicit
+// PluginShutdown; throws VynkorError when the connection drops, so a plugin
+// exits non-zero and the supervisor restarts it. `client` is owned exclusively by this call — the
 // loop polls its fd between inbound frames and completed responses pushed by
 // handler threads; handler threads never touch the client, so no lock is held
 // around it. Blocks until the loop ends and all handler threads finish.

@@ -134,6 +134,7 @@ void run_concurrent_loop(VynkorClient& client, ConcurrentHandler& handler) {
         });
     };
 
+    std::exception_ptr disconnect_err;
     bool running = true;
     while (running) {
         struct pollfd fds[2] = {};
@@ -159,7 +160,10 @@ void run_concurrent_loop(VynkorClient& client, ConcurrentHandler& handler) {
         try {
             env = client.recv();
         } catch (...) {
-            break; // disconnect / EOF
+            // Disconnect / EOF: rethrown after cleanup (exit 0 would tell the
+            // supervisor not to restart the plugin).
+            disconnect_err = std::current_exception();
+            break;
         }
 
         if (env.has_ping()) {
@@ -201,6 +205,8 @@ void run_concurrent_loop(VynkorClient& client, ConcurrentHandler& handler) {
         worker.join();
     ::close(wake_read_fd);
     ::close(wake_fds[1]);
+    if (disconnect_err)
+        std::rethrow_exception(disconnect_err);
 }
 
 void serve_concurrent(VynkorClient& client,
@@ -218,7 +224,12 @@ void serve_concurrent(VynkorClient& client,
         throw;
     }
 
-    run_concurrent_loop(client, handler);
+    try {
+        run_concurrent_loop(client, handler);
+    } catch (...) {
+        handler.on_shutdown();
+        throw;
+    }
     handler.on_shutdown();
 }
 

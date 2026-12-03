@@ -11,6 +11,7 @@
 
 #include "vynkor/concurrent.hpp"
 #include "vynkor/framing.hpp"
+#include "vynkor/plugin.hpp"
 
 using namespace vynkor;
 
@@ -132,7 +133,13 @@ TEST(ConcurrentLoop, AnswersPingOutOfBand) {
     VynkorClient client(kernel.client_end());
     EchoHandler handler({}, {});
 
-    std::thread loop([&] { run_concurrent_loop(client, handler); });
+    // The test ends by closing the kernel end; that disconnect is expected.
+    std::thread loop([&] {
+        try {
+            run_concurrent_loop(client, handler);
+        } catch (const VynkorError&) {
+        }
+    });
 
     Ping ping;
     ping.set_timestamp(1234);
@@ -153,7 +160,13 @@ TEST(ConcurrentLoop, DispatchesActionsConcurrentlyAndRepliesInOrder) {
     VynkorClient client(kernel.client_end());
     EchoHandler handler({}, {});
 
-    std::thread loop([&] { run_concurrent_loop(client, handler); });
+    // The test ends by closing the kernel end; that disconnect is expected.
+    std::thread loop([&] {
+        try {
+            run_concurrent_loop(client, handler);
+        } catch (const VynkorError&) {
+        }
+    });
 
     // Two requests; the first one's handler sleeps so replies would come out
     // of order if the loop were sequential — both must arrive regardless.
@@ -189,7 +202,13 @@ TEST(ConcurrentLoop, AcceptRejectionBecomesActionErrorWithoutSpawning) {
     VynkorClient client(kernel.client_end());
     EchoHandler handler({"reject"}, {});
 
-    std::thread loop([&] { run_concurrent_loop(client, handler); });
+    // The test ends by closing the kernel end; that disconnect is expected.
+    std::thread loop([&] {
+        try {
+            run_concurrent_loop(client, handler);
+        } catch (const VynkorError&) {
+        }
+    });
 
     kernel.send_to_plugin(wrap(make_request("x1", "reject", "{}")));
 
@@ -208,7 +227,13 @@ TEST(ConcurrentLoop, PanickingHandlerStillProducesActionErrorReply) {
     VynkorClient client(kernel.client_end());
     EchoHandler handler({}, {"boom"});
 
-    std::thread loop([&] { run_concurrent_loop(client, handler); });
+    // The test ends by closing the kernel end; that disconnect is expected.
+    std::thread loop([&] {
+        try {
+            run_concurrent_loop(client, handler);
+        } catch (const VynkorError&) {
+        }
+    });
 
     kernel.send_to_plugin(wrap(make_request("p1", "boom", "{}")));
 
@@ -253,5 +278,112 @@ TEST(ConcurrentLoop, PluginShutdownEndsLoopAndRunsOnShutdown) {
     loop.join();
     EXPECT_TRUE(shutdown_called.load()) << "serve_concurrent runs on_shutdown";
 
+    ::shutdown(kernel.kernel_end(), SHUT_RDWR);
+}
+
+// A dropped kernel connection must not end the loop normally: a plugin whose
+// main returns exits 0, which the supervisor reads as a deliberate stop and
+// never restarts. Mirrors the Rust SDK 0.0.6 tests/disconnect.rs.
+TEST(ConcurrentLoop, DisconnectThrowsAndStillRunsOnShutdown) {
+    FakeKernel kernel;
+    VynkorClient client(kernel.client_end());
+
+    std::atomic<bool> shutdown_called{false};
+    class NotifyingHandler : public EchoHandler {
+    public:
+        explicit NotifyingHandler(std::atomic<bool>& flag)
+            : EchoHandler({}, {}), flag_(flag) {}
+        void on_shutdown() override { flag_ = true; }
+    private:
+        std::atomic<bool>& flag_;
+    } notifying(shutdown_called);
+
+    std::exception_ptr thrown;
+    std::thread loop([&] {
+        try {
+            serve_concurrent(client, "", notifying);
+        } catch (...) {
+            thrown = std::current_exception();
+        }
+    });
+
+    const Envelope reg = kernel.recv_from_plugin();
+    ASSERT_TRUE(reg.has_plugin_register());
+    Envelope ack_env;
+    ack_env.mutable_plugin_register_ack()->set_accepted(true);
+    kernel.send_to_plugin(ack_env);
+
+    ::shutdown(kernel.kernel_end(), SHUT_RDWR);
+    loop.join();
+
+    ASSERT_TRUE(thrown) << "disconnect must surface as an error";
+    EXPECT_THROW(std::rethrow_exception(thrown), VynkorError);
+    EXPECT_TRUE(shutdown_called.load()) << "on_shutdown runs on disconnect too";
+}
+
+namespace {
+class IdlePlugin : public Plugin {
+public:
+    const std::string& id() const override { return id_; }
+    std::optional<Envelope> on_message(const Envelope&) override { return std::nullopt; }
+
+private:
+    std::string id_ = "idle";
+};
+} // namespace
+
+TEST(PluginServe, DisconnectThrows) {
+    FakeKernel kernel;
+    VynkorClient client(kernel.client_end());
+    IdlePlugin plugin;
+
+    std::exception_ptr thrown;
+    std::thread loop([&] {
+        try {
+            plugin.serve(client, "");
+        } catch (...) {
+            thrown = std::current_exception();
+        }
+    });
+
+    const Envelope reg = kernel.recv_from_plugin();
+    ASSERT_TRUE(reg.has_plugin_register());
+    Envelope ack_env;
+    ack_env.mutable_plugin_register_ack()->set_accepted(true);
+    kernel.send_to_plugin(ack_env);
+
+    ::shutdown(kernel.kernel_end(), SHUT_RDWR);
+    loop.join();
+
+    ASSERT_TRUE(thrown) << "disconnect must surface as an error";
+    EXPECT_THROW(std::rethrow_exception(thrown), VynkorError);
+}
+
+TEST(PluginServe, RequestedShutdownReturns) {
+    FakeKernel kernel;
+    VynkorClient client(kernel.client_end());
+    IdlePlugin plugin;
+
+    std::exception_ptr thrown;
+    std::thread loop([&] {
+        try {
+            plugin.serve(client, "");
+        } catch (...) {
+            thrown = std::current_exception();
+        }
+    });
+
+    const Envelope reg = kernel.recv_from_plugin();
+    ASSERT_TRUE(reg.has_plugin_register());
+    Envelope ack_env;
+    ack_env.mutable_plugin_register_ack()->set_accepted(true);
+    kernel.send_to_plugin(ack_env);
+
+    Envelope shutdown_env;
+    shutdown_env.mutable_plugin_shutdown()->set_reason("test");
+    kernel.send_to_plugin(shutdown_env);
+    loop.join();
+
+    EXPECT_FALSE(thrown);
     ::shutdown(kernel.kernel_end(), SHUT_RDWR);
 }
