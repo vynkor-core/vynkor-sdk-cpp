@@ -65,6 +65,34 @@ TEST(SendAction, OkResponseReturned) {
     EXPECT_EQ(resp.data_json(), "{}");
 }
 
+// Protocol 1.9: target_plugin reaches the kernel as given; empty by default.
+TEST(SendAction, TargetPluginIsSent) {
+    auto [a, b] = make_socketpair();
+    VynkorClient client(a);
+    std::vector<std::string> seen;
+
+    std::thread kernel([&] {
+        for (int i = 0; i < 2; ++i) {
+            Envelope req = recv_kernel_side(b);
+            seen.push_back(req.action_request().target_plugin());
+            Envelope resp;
+            auto* ar = resp.mutable_action_response();
+            ar->set_action_id(req.action_request().action_id());
+            ar->set_status(ACTION_OK);
+            send_kernel_side(b, resp);
+        }
+    });
+
+    std::vector<uint8_t> params{'{', '}'};
+    client.send_action("stt_transcribe", params, 1000, "speech");
+    client.send_action("stt_transcribe", params, 1000);
+    kernel.join();
+
+    ASSERT_EQ(seen.size(), 2u);
+    EXPECT_EQ(seen[0], "speech");
+    EXPECT_EQ(seen[1], "");
+}
+
 TEST(SendAction, StreamAbortForActionIdRaises) {
     auto [a, b] = make_socketpair();
     VynkorClient client(a);
