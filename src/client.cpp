@@ -440,7 +440,8 @@ EventPublishAck VynkorClient::publish_event(const std::string& event_type,
 
 ActionResponse VynkorClient::send_action(const std::string& action,
                                          const std::vector<uint8_t>& params_json,
-                                         uint32_t timeout_ms) {
+                                         uint32_t timeout_ms,
+                                         const std::string& target_plugin) {
     const std::string action_id = next_action_id();
     Envelope env;
     auto* req = env.mutable_action_request();
@@ -449,6 +450,7 @@ ActionResponse VynkorClient::send_action(const std::string& action,
     req->set_params_json(params_json.data(), params_json.size());
     req->set_timeout_ms(timeout_ms);
     req->set_streaming(false);
+    req->set_target_plugin(target_plugin);
     send("kernel", env);
 
     const auto timeout = timeout_ms == 0 ? DEFAULT_REQUEST_TIMEOUT
@@ -467,7 +469,8 @@ ActionResponse VynkorClient::send_action(const std::string& action,
     return resp.action_response();
 }
 
-std::string VynkorClient::send_action_streaming(const std::string& action, uint32_t timeout_ms) {
+std::string VynkorClient::send_action_streaming(const std::string& action, uint32_t timeout_ms,
+                                               const std::string& target_plugin) {
     const std::string action_id = next_action_id();
     Envelope env;
     auto* req = env.mutable_action_request();
@@ -475,6 +478,7 @@ std::string VynkorClient::send_action_streaming(const std::string& action, uint3
     req->set_action(action);
     req->set_timeout_ms(timeout_ms);
     req->set_streaming(true);
+    req->set_target_plugin(target_plugin);
     send("kernel", env);
     return action_id;
 }

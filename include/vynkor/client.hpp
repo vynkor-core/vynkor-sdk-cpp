@@ -158,15 +158,18 @@ public:
     // Ask the kernel to perform an action and await its ActionResponse.
     // timeout_ms == 0 uses the kernel default of 30s. Throws VynkorInternal on a
     // kernel Error envelope or ActionStreamAbort for this action_id, VynkorTimeout
-    // on timeout.
+    // on timeout. target_plugin (protocol 1.9) picks one provider when several
+    // plugins declare the action; empty routes by name.
     ActionResponse send_action(const std::string& action,
                                const std::vector<uint8_t>& params_json,
-                               uint32_t timeout_ms = 0);
+                               uint32_t timeout_ms = 0,
+                               const std::string& target_plugin = "");
 
     // Fire an ActionRequest with streaming=true and return its action_id
     // immediately — no wait. Caller drives send_request_chunk/recv/
     // close_session afterward.
-    std::string send_action_streaming(const std::string& action, uint32_t timeout_ms = 0);
+    std::string send_action_streaming(const std::string& action, uint32_t timeout_ms = 0,
+                                      const std::string& target_plugin = "");
 
     // Fire-and-forget: one chunk of a streaming action's request body.
     void send_request_chunk(const std::string& action_id, uint32_t seq,
