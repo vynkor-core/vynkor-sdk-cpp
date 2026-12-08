@@ -4,6 +4,7 @@
 #include <sys/un.h>
 
 #include <atomic>
+#include <fstream>
 #include <chrono>
 #include <string>
 #include <thread>
@@ -112,6 +113,17 @@ Envelope wrap(const ActionRequest& req) {
     return env;
 }
 
+// Virtual memory size of this process in KiB (Linux /proc).
+long vm_size_kib() {
+    std::ifstream status("/proc/self/status");
+    std::string line;
+    while (std::getline(status, line)) {
+        if (line.rfind("VmSize:", 0) == 0)
+            return std::stol(line.substr(7));
+    }
+    return -1;
+}
+
 } // namespace
 
 TEST(ConcurrentLoop, ResponseEnvelopeOkAndErrorShapes) {
@@ -192,6 +204,37 @@ TEST(ConcurrentLoop, DispatchesActionsConcurrentlyAndRepliesInOrder) {
     }
     EXPECT_TRUE(saw_r0);
     EXPECT_TRUE(saw_r1);
+
+    ::shutdown(kernel.kernel_end(), SHUT_RDWR);
+    loop.join();
+}
+
+TEST(ConcurrentLoop, FinishedHandlerThreadsAreReapedWhileRunning) {
+    FakeKernel kernel;
+    VynkorClient client(kernel.client_end());
+    EchoHandler handler({}, {});
+
+    std::thread loop([&] {
+        try {
+            run_concurrent_loop(client, handler);
+        } catch (const VynkorError&) {
+        }
+    });
+
+    // Each unjoined exited thread keeps its stack mapped (8 MiB by default),
+    // so 1000 sequential actions without reaping would add gigabytes of
+    // address space. With reaping only a handful are ever alive.
+    const long before = vm_size_kib();
+    ASSERT_GT(before, 0);
+    for (int i = 0; i < 1000; ++i) {
+        const std::string id = "r" + std::to_string(i);
+        kernel.send_to_plugin(wrap(make_request(id, "echo", "{}")));
+        const Envelope reply = kernel.recv_from_plugin();
+        ASSERT_TRUE(reply.has_action_response());
+        ASSERT_EQ(reply.action_response().action_id(), id);
+    }
+    const long grown_mib = (vm_size_kib() - before) / 1024;
+    EXPECT_LT(grown_mib, 512) << "handler threads are not being reaped";
 
     ::shutdown(kernel.kernel_end(), SHUT_RDWR);
     loop.join();
