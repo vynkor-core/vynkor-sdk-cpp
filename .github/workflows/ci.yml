@@ -47,6 +47,35 @@ jobs:
       - name: Tests
         run: ctest --test-dir build --output-on-failure
 
+  # FND-04: the shared behaviour scenarios from vynkor-wire (docs/CONFORMANCE.md)
+  conformance:
+    name: Conformance (wire-conformance)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            g++ cmake pkg-config \
+            libprotobuf-dev protobuf-compiler \
+            libssl-dev \
+            libabsl-dev \
+            libzstd-dev
+          rustup toolchain install stable --profile minimal
+
+      - name: Install wire-conformance
+        run: cargo install vynkor-wire --version 0.0.7 --features conformance --bin wire-conformance
+
+      - name: Build the conformance plugin
+        run: |
+          cmake -B build -S . -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=OFF
+          cmake --build build --target conformance_plugin --parallel
+
+      - name: Run the scenarios
+        run: wire-conformance -- build/conformance_plugin
+
   # T-14 harnesses must keep compiling; run them only locally against a real
   # kernel, so CI just builds them (requires Clang per the CMake option).
   fuzz-harnesses:

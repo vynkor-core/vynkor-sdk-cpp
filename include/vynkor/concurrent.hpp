@@ -110,7 +110,11 @@ void serve_concurrent(VynkorClient& client,
 // exits non-zero and the supervisor restarts it. `client` is owned exclusively by this call — the
 // loop polls its fd between inbound frames and completed responses pushed by
 // handler threads; handler threads never touch the client, so no lock is held
-// around it. Blocks until the loop ends and all handler threads finish.
+// around it. On PluginShutdown it waits for in-flight handlers before it
+// returns. On a dropped connection it throws at once without waiting for
+// them (they finish on detached threads, their replies dropped), so the
+// supervisor can restart the plugin promptly: keep `handler` alive until the
+// process exits, as a plain main() does.
 void run_concurrent_loop(VynkorClient& client, ConcurrentHandler& handler);
 
 } // namespace vynkor

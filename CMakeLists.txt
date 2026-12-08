@@ -125,6 +125,10 @@ endif()
 add_executable(echo_plugin examples/echo_plugin.cpp)
 target_link_libraries(echo_plugin PRIVATE vynkor_sdk_cpp)
 
+# FND-04: the plugin vynkor-wire's `wire-conformance` checks this SDK against
+add_executable(conformance_plugin examples/conformance_plugin.cpp)
+target_link_libraries(conformance_plugin PRIVATE vynkor_sdk_cpp)
+
 # ── Install ────────────────────────────────────────────────────────────────
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
