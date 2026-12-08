@@ -4,6 +4,7 @@
 #include <poll.h>
 #include <unistd.h>
 
+#include <atomic>
 #include <deque>
 #include <exception>
 #include <mutex>
@@ -41,6 +42,14 @@ public:
             std::lock_guard<std::mutex> lock(mu_);
             queue_.push_back(std::move(env));
         }
+        const char signal = 0;
+        ssize_t ignored = ::write(wake_fd_, &signal, 1);
+        (void)ignored;
+    }
+
+    // Wakes the loop without queueing anything (a finished handler that
+    // produced no envelopes still needs reaping).
+    void wake() {
         const char signal = 0;
         ssize_t ignored = ::write(wake_fd_, &signal, 1);
         (void)ignored;
@@ -123,7 +132,24 @@ void run_concurrent_loop(VynkorClient& client, ConcurrentHandler& handler) {
     auto shared = std::make_shared<LoopShared>(wake_fds[0], wake_fds[1]);
     const int wake_read_fd = shared->wake_read_fd;
     ResponseChannel& channel = shared->channel;
-    std::vector<std::thread> workers;
+    // Each handler thread flags itself done as its last step; the loop joins
+    // flagged threads as it goes, so a long-lived plugin does not keep one
+    // exited-but-unjoined thread (and its stack) per action it ever served.
+    struct Worker {
+        std::thread thread;
+        std::shared_ptr<std::atomic<bool>> done;
+    };
+    std::vector<Worker> workers;
+    auto reap_finished = [&workers] {
+        for (auto it = workers.begin(); it != workers.end();) {
+            if (it->done->load(std::memory_order_acquire)) {
+                it->thread.join();
+                it = workers.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    };
 
     auto spawn_handler = [&](const ActionRequest& req) {
         try {
@@ -135,7 +161,9 @@ void run_concurrent_loop(VynkorClient& client, ConcurrentHandler& handler) {
             channel.push(response_envelope(req.action_id(), ActionResult::Err("rejected")));
             return;
         }
-        workers.emplace_back([shared, &handler, req] {
+        reap_finished();
+        auto done = std::make_shared<std::atomic<bool>>(false);
+        std::thread thread([shared, &handler, req, done] {
             std::vector<Envelope> envelopes;
             try {
                 envelopes = handler.on_action(req);
@@ -149,7 +177,10 @@ void run_concurrent_loop(VynkorClient& client, ConcurrentHandler& handler) {
             }
             for (auto& envelope : envelopes)
                 shared->channel.push(std::move(envelope));
+            done->store(true, std::memory_order_release);
+            shared->channel.wake();
         });
+        workers.push_back(Worker{std::move(thread), std::move(done)});
     };
 
     std::exception_ptr disconnect_err;
@@ -169,6 +200,7 @@ void run_concurrent_loop(VynkorClient& client, ConcurrentHandler& handler) {
             drain_wake_pipe(wake_read_fd);
             while (auto envelope = channel.try_pop())
                 send_best_effort(client, "kernel", *envelope);
+            reap_finished();
         }
 
         if ((fds[0].revents & (POLLIN | POLLHUP | POLLERR)) == 0)
@@ -226,13 +258,13 @@ void run_concurrent_loop(VynkorClient& client, ConcurrentHandler& handler) {
         // the restart by its whole run time); they finish on detached
         // threads that co-own `shared`, and their replies are dropped.
         for (auto& worker : workers)
-            worker.detach();
+            worker.thread.detach();
         std::rethrow_exception(disconnect_err);
     }
     // Requested shutdown: let in-flight handlers finish and flush nothing
     // further (the kernel asked us to stop).
     for (auto& worker : workers)
-        worker.join();
+        worker.thread.join();
 }
 
 void serve_concurrent(VynkorClient& client,
