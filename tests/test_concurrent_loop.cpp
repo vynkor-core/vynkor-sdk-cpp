@@ -321,6 +321,61 @@ TEST(ConcurrentLoop, DisconnectThrowsAndStillRunsOnShutdown) {
     EXPECT_TRUE(shutdown_called.load()) << "on_shutdown runs on disconnect too";
 }
 
+// The kernel is gone: a handler still running cannot deliver anything, and
+// waiting for it delays the supervisor's restart by its whole run time.
+// Found by vynkor-wire's wire-conformance `disconnect` scenario (FND-04).
+TEST(ConcurrentLoop, DisconnectDoesNotWaitForInFlightHandlers) {
+    FakeKernel kernel;
+    VynkorClient client(kernel.client_end());
+
+    class BlockingHandler : public EchoHandler {
+    public:
+        BlockingHandler() : EchoHandler({}, {}) {}
+        std::vector<Envelope> on_action(const ActionRequest& req) override {
+            started = true;
+            while (!release)
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            finished = true;
+            return {response_envelope(req.action_id(), ActionResult::Ok({}))};
+        }
+        std::atomic<bool> started{false}, release{false}, finished{false};
+    } blocking;
+
+    std::exception_ptr thrown;
+    std::thread loop([&] {
+        try {
+            serve_concurrent(client, "", blocking);
+        } catch (...) {
+            thrown = std::current_exception();
+        }
+    });
+
+    ASSERT_TRUE(kernel.recv_from_plugin().has_plugin_register());
+    Envelope ack_env;
+    ack_env.mutable_plugin_register_ack()->set_accepted(true);
+    kernel.send_to_plugin(ack_env);
+    kernel.send_to_plugin(wrap(make_request("slow-1", "slow", "{}")));
+    for (int i = 0; i < 400 && !blocking.started; ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    ASSERT_TRUE(blocking.started.load());
+
+    const auto t0 = std::chrono::steady_clock::now();
+    ::shutdown(kernel.kernel_end(), SHUT_RDWR);
+    loop.join();
+    const auto waited = std::chrono::steady_clock::now() - t0;
+
+    ASSERT_TRUE(thrown) << "disconnect must surface as an error";
+    EXPECT_LT(waited, std::chrono::seconds(1)) << "the loop waited for an in-flight handler";
+    EXPECT_FALSE(blocking.finished.load());
+
+    // let the detached handler thread end before `blocking` goes out of scope
+    blocking.release = true;
+    for (int i = 0; i < 400 && !blocking.finished; ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    EXPECT_TRUE(blocking.finished.load());
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+}
+
 namespace {
 class IdlePlugin : public Plugin {
 public:

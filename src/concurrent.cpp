@@ -7,6 +7,7 @@
 #include <deque>
 #include <exception>
 #include <mutex>
+#include <memory>
 #include <thread>
 #include <utility>
 
@@ -98,13 +99,30 @@ Envelope response_envelope(const std::string& action_id, const ActionResult& res
     return env;
 }
 
+// Loop state the handler threads co-own: on a lost connection the loop
+// returns without waiting for them (see below), so neither the queue nor the
+// wake pipe may live on the loop's stack.
+struct LoopShared {
+    int wake_read_fd;
+    int wake_write_fd;
+    ResponseChannel channel;
+
+    LoopShared(int r, int w) : wake_read_fd(r), wake_write_fd(w), channel(w) {}
+    ~LoopShared() {
+        ::close(wake_read_fd);
+        ::close(wake_write_fd);
+    }
+    LoopShared(const LoopShared&) = delete;
+    LoopShared& operator=(const LoopShared&) = delete;
+};
+
 void run_concurrent_loop(VynkorClient& client, ConcurrentHandler& handler) {
     int wake_fds[2];
     if (::pipe2(wake_fds, O_CLOEXEC | O_NONBLOCK) != 0)
         throw VynkorIoError("pipe2 failed for concurrent loop wake channel");
-    const int wake_read_fd = wake_fds[0];
-
-    ResponseChannel channel(wake_fds[1]);
+    auto shared = std::make_shared<LoopShared>(wake_fds[0], wake_fds[1]);
+    const int wake_read_fd = shared->wake_read_fd;
+    ResponseChannel& channel = shared->channel;
     std::vector<std::thread> workers;
 
     auto spawn_handler = [&](const ActionRequest& req) {
@@ -117,7 +135,7 @@ void run_concurrent_loop(VynkorClient& client, ConcurrentHandler& handler) {
             channel.push(response_envelope(req.action_id(), ActionResult::Err("rejected")));
             return;
         }
-        workers.emplace_back([&channel, &handler, req] {
+        workers.emplace_back([shared, &handler, req] {
             std::vector<Envelope> envelopes;
             try {
                 envelopes = handler.on_action(req);
@@ -130,7 +148,7 @@ void run_concurrent_loop(VynkorClient& client, ConcurrentHandler& handler) {
                     req.action_id(), ActionResult::Err("handler panicked")));
             }
             for (auto& envelope : envelopes)
-                channel.push(std::move(envelope));
+                shared->channel.push(std::move(envelope));
         });
     };
 
@@ -201,12 +219,20 @@ void run_concurrent_loop(VynkorClient& client, ConcurrentHandler& handler) {
         }
     }
 
+    if (disconnect_err) {
+        // The kernel is gone: nothing a handler still computes can be
+        // delivered, and the supervisor restarts the plugin only once it
+        // exits. Do not wait for in-flight handlers (a slow one would delay
+        // the restart by its whole run time); they finish on detached
+        // threads that co-own `shared`, and their replies are dropped.
+        for (auto& worker : workers)
+            worker.detach();
+        std::rethrow_exception(disconnect_err);
+    }
+    // Requested shutdown: let in-flight handlers finish and flush nothing
+    // further (the kernel asked us to stop).
     for (auto& worker : workers)
         worker.join();
-    ::close(wake_read_fd);
-    ::close(wake_fds[1]);
-    if (disconnect_err)
-        std::rethrow_exception(disconnect_err);
 }
 
 void serve_concurrent(VynkorClient& client,

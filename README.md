@@ -320,6 +320,19 @@ still moving. For now, consume via:
    there requires a fresh PR through their CI + human review, so it only
    pays off once the API stops churning.
 
+## Conformance
+
+CI runs vynkor-wire's `wire-conformance` against `examples/conformance_plugin`:
+the behaviour scenarios every SDK must pass (disconnect, bursts, fragments,
+events during requests, slow handlers, confirmation gate, frame MACs). See
+[vynkor-wire docs/CONFORMANCE.md](https://github.com/vynkor-core/vynkor-wire/blob/develop/docs/CONFORMANCE.md).
+
+```sh
+cargo install vynkor-wire --features conformance --bin wire-conformance
+cmake --build build --target conformance_plugin
+wire-conformance -- build/conformance_plugin
+```
+
 ## License
 
 MIT
