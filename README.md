@@ -1,29 +1,19 @@
-# vynkor-sdk-cpp
+# Vynkor SDK for C++
 
-[![CI](https://github.com/vynkor-core/vynkor-sdk-cpp/actions/workflows/ci.yml/badge.svg)](https://github.com/vynkor-core/vynkor-sdk-cpp/actions/workflows/ci.yml)
+Write a plugin for [Vynkor](https://vynkor.win), an assistant that runs on your own computer.
 
+[![CI](https://github.com/vynkor-core/vynkor-sdk-cpp/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/vynkor-core/vynkor-sdk-cpp/actions/workflows/ci.yml)
+[![License](https://img.shields.io/badge/license-MIT%20or%20Apache--2.0-blue)](#license)
 
-C++ SDK for writing [vynkor](https://github.com/vynkor-core/vynkor) plugins.
+[For developers](https://vynkor.win/developers) ·
+[Plugin guide](https://github.com/vynkor-core/vynkor-plugins/blob/develop/docs/PLUGIN_AUTHORING.md) ·
+[Rust SDK](https://github.com/vynkor-core/vynkor-sdk) ·
+[Python SDK](https://github.com/vynkor-core/vynkor-sdk-python) ·
+[Which version fits which kernel](https://github.com/vynkor-core/vynkor/blob/develop/docs/COMPATIBILITY.md)
 
-A Vynkor plugin is a separate OS process supervised by the vynkor kernel. It
-talks to the kernel over a Unix domain socket using the Vynkor wire protocol:
-framed messages carrying Protobuf envelopes, with optional zstd compression,
-HMAC-SHA256 frame authentication, and fragmentation.
-
-The public API mirrors the [Rust reference SDK](https://crates.io/crates/vynkor-sdk)
-one-for-one — `VynkorClient` matches `vynkor_sdk::VynkorClient`, and `Plugin`
-matches the `vynkor_sdk::Plugin` trait (full parity; the `Plugin` callback model
-is a breaking change from `0.1.0`).
-
-## Protocol source
-
-`proto/vynkor_protocol.proto` is vendored from
-[`vynkor-wire`](https://crates.io/crates/vynkor-wire)'s `proto/` (wire
-protocol **v1.8** as of the latest sync), together with its golden frames
-(`tests/golden/golden_frames.json`); both are copied by vynkor-wire's
-`scripts/sync-proto.sh`. Re-sync when the protocol changes upstream:
-`vynkor::PROTOCOL_VERSION` must match the proto's `// v X.Y` header, and a
-test fails until it does.
+A plugin is a program of its own that the [kernel](https://github.com/vynkor-core/vynkor) starts, sandboxes and restarts.
+The SDK connects it, registers its actions, answers the kernel's pings and signs the messages.
+You write what the actions do.
 
 ## Requirements
 
@@ -105,8 +95,8 @@ for plugins that send extra traffic (e.g. multi-message streaming replies).
 | `VYN_SOCKET_PATH` | Kernel UDS path. Default: `XDG_RUNTIME_DIR` → `/run/user/<uid>` → `~/.local/state/vyn/run` (never shared `/tmp`; the `~/.local/state/vyn/run` fallback is created with mode `0700`). |
 | `VYN_JWT_TOKEN`   | JWT presented at registration (required on secured kernels).   |
 | `VYN_JWT_SECRET`  | Shared secret; enables per-frame HMAC-SHA256 tags after registration. |
-| `VYN_DEVICE_ID`   | Paired device id (`run_ws` only, E-01). Requires `VYN_DEVICE_SECRET`. |
-| `VYN_DEVICE_SECRET` | Paired device's own MAC secret (`run_ws` only, E-01); replaces `VYN_JWT_SECRET`. |
+| `VYN_DEVICE_ID`   | Paired device id (`run_ws` only). Requires `VYN_DEVICE_SECRET`. |
+| `VYN_DEVICE_SECRET` | Paired device's own MAC secret (`run_ws` only); replaces `VYN_JWT_SECRET`. |
 
 ## Errors
 
@@ -163,17 +153,17 @@ client.send_raw_audio("peer-plugin", std::vector<uint8_t>{...});
 
 - `VynkorClient(socket_path, secret)` + member `connect()` — the primary ctor pattern.
 - `VynkorClient::connect(socket_path)` / `connect_with_secret(socket_path, secret)` / `connect_from_env()` — static factories returning a connected client (Rust parity).
-- `VynkorClient::connect_ws(url, jwt_token, secret = {})` — the kernel's WebSocket gateway (`ws://host:port/ws`, or `wss://`), for remote devices (D-05).
-- `VynkorClient::connect_ws_device(url, jwt_token, device_id, device_secret)` — same, for a paired device (E-01): registration carries `device_id`, MAC keyed off `device_secret`.
+- `VynkorClient::connect_ws(url, jwt_token, secret = {})` — the kernel's WebSocket gateway (`ws://host:port/ws`, or `wss://`), for remote devices.
+- `VynkorClient::connect_ws_device(url, jwt_token, device_id, device_secret)` — same, for a paired device: registration carries `device_id`, MAC keyed off `device_secret`.
 - `VynkorClient(fd, secret)` — adopt an already-connected fd (tests).
 - `is_secured()` — true once a secured registration has derived the frame-MAC key.
 
-### WebSocket transport (D-05)
+### WebSocket transport
 
 `connect_ws` performs the RFC 6455 opening handshake with the gateway's
 `Sec-WebSocket-Protocol: vynkor[, <jwt>]` marker (the token's only channel —
 never put it in the URL). Registration and frame-MAC enablement mirror UDS
-exactly; the differences are dictated by the gateway (R5-03): outbound frames
+exactly; the differences are dictated by the gateway: outbound frames
 are never zstd-compressed and never fragmented (`send_fragmented` throws on
 this transport), while `FLAG_RAW_BINARY` passes unchanged. One wire frame
 travels per binary WebSocket message; control frames (ping/pong/text) are
@@ -182,7 +172,7 @@ handled transparently. On a dropped connection reconnect by calling
 the fresh nonce in the new ack.
 
 `Plugin::run_ws(url)` is the WS mirror of `run_with`. A **paired device**
-(CD-02 / E-01) sets `VYN_DEVICE_ID` + `VYN_DEVICE_SECRET` from `vyn device
+ sets `VYN_DEVICE_ID` + `VYN_DEVICE_SECRET` from `vyn device
 connect`: registration carries `device_id` and the frame MAC keys off the
 device's own secret, so the host master `jwt_secret` never leaves the host.
 `run_ws` throws on a half-set pair, or on `VYN_JWT_SECRET` set next to a
@@ -264,7 +254,7 @@ int main() {
 }
 ```
 
-## Confirmation gate (`vynkor/confirmation_gate.hpp`, D-09)
+## Confirmation gate (`vynkor/confirmation_gate.hpp`)
 
 Plugin-level permission separation for high-risk actions: one risky `op`
 splits into `request_<op>` (any caller; params stored as pending) and
@@ -320,6 +310,16 @@ still moving. For now, consume via:
    there requires a fresh PR through their CI + human review, so it only
    pays off once the API stops churning.
 
+## Protocol source
+
+`proto/vynkor_protocol.proto` is vendored from
+[`vynkor-wire`](https://crates.io/crates/vynkor-wire)'s `proto/` (wire
+protocol **v1.10** as of the latest sync), together with its golden frames
+(`tests/golden/golden_frames.json`); both are copied by vynkor-wire's
+`scripts/sync-proto.sh`. Re-sync when the protocol changes upstream:
+`vynkor::PROTOCOL_VERSION` must match the proto's `// v X.Y` header, and a
+test fails until it does.
+
 ## Conformance
 
 CI runs vynkor-wire's `wire-conformance` against `examples/conformance_plugin`:
@@ -335,4 +335,4 @@ wire-conformance -- build/conformance_plugin
 
 ## License
 
-MIT
+[MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option.
